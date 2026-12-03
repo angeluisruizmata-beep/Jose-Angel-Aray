@@ -1,3 +1,16 @@
+/* ==========================================================================
+   CONFIGURACIÓN DEL LIBRO DE RECUERDOS COMPARTIDO (Google Sheets + Apps Script)
+   Pega aquí la "URL de la aplicación web" que te dio Google Apps Script:
+   ========================================================================== */
+const TRIBUTES_API_URL = 'https://script.google.com/macros/s/AKfycbySxMzUlgMcjwP6LUFJu-JWokTYKDIfkwgqZ2EuvdM0tPSQrhhS-unyUNdLUgIBBA2AIQ/exec';
+
+function isRemoteConfigured() {
+  return (
+    typeof TRIBUTES_API_URL === 'string' &&
+    TRIBUTES_API_URL.startsWith('https://script.google.com/')
+  );
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   /* ------------------------------------------------------------------------
      1. Menú móvil
@@ -69,65 +82,19 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ------------------------------------------------------------------------
-     4. Vela simbólica en memoria
+     4. Vela simbólica y Libro de Recuerdos (Compartido vía Google Sheets)
      ------------------------------------------------------------------------ */
   const CANDLE_STORAGE_KEY = 'jose_angel_aray_candles_v1';
+  const TRIBUTES_STORAGE_KEY = 'jose_angel_aray_tributes_v1';
+
   const candleCountEl = document.getElementById('candleCount');
   const candleWordEl = document.getElementById('candleWord');
   const lightCandleBtn = document.getElementById('lightCandleBtn');
   const candleFlame = document.getElementById('candleFlame');
 
-  let candleCount = 1;
-  try {
-    const saved = parseInt(localStorage.getItem(CANDLE_STORAGE_KEY), 10);
-    if (!Number.isNaN(saved) && saved >= 1) {
-      candleCount = saved;
-    }
-  } catch (_) {
-    // localStorage no disponible
-  }
-
-  function renderCandleCount() {
-    if (candleCountEl) candleCountEl.textContent = String(candleCount);
-    if (candleWordEl) {
-      candleWordEl.textContent = candleCount === 1 ? 'luz encendida' : 'luces encendidas';
-    }
-  }
-
-  renderCandleCount();
-
-  if (lightCandleBtn) {
-    lightCandleBtn.addEventListener('click', () => {
-      candleCount += 1;
-      renderCandleCount();
-
-      try {
-        localStorage.setItem(CANDLE_STORAGE_KEY, String(candleCount));
-      } catch (_) {
-        // Ignorar errores de almacenamiento
-      }
-
-      if (candleFlame) {
-        candleFlame.classList.remove('pulse');
-        void candleFlame.offsetWidth; // Reiniciar animación
-        candleFlame.classList.add('pulse');
-      }
-
-      const originalText = lightCandleBtn.textContent;
-      lightCandleBtn.textContent = 'Luz encendida ✦';
-      lightCandleBtn.disabled = true;
-      setTimeout(() => {
-        lightCandleBtn.textContent = originalText;
-        lightCandleBtn.disabled = false;
-      }, 1500);
-    });
-  }
-
-  /* ------------------------------------------------------------------------
-     5. Libro de Recuerdos (almacenamiento local)
-     ------------------------------------------------------------------------ */
-  const TRIBUTES_STORAGE_KEY = 'jose_angel_aray_tributes_v1';
   const tributeForm = document.getElementById('tributeForm');
+  const tributeSubmitBtn = tributeForm ? tributeForm.querySelector('button[type="submit"]') : null;
+  const tributeStatusEl = document.getElementById('tributeStatus');
   const tributeList = document.getElementById('tributeList');
   const printTributeBtn = document.getElementById('printTributeBtn');
 
@@ -141,27 +108,51 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   ];
 
-  function loadTributes() {
+  let candleCount = 1;
+  let tributes = defaultTributes;
+
+  function loadLocalCandles() {
+    try {
+      const saved = parseInt(localStorage.getItem(CANDLE_STORAGE_KEY), 10);
+      if (!Number.isNaN(saved) && saved >= 1) return saved;
+    } catch (_) {}
+    return 1;
+  }
+
+  function saveLocalCandles(count) {
+    try {
+      localStorage.setItem(CANDLE_STORAGE_KEY, String(count));
+    } catch (_) {}
+  }
+
+  function loadLocalTributes() {
     try {
       const raw = localStorage.getItem(TRIBUTES_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
-    } catch (_) {
-      // Ignorar errores de parseo
-    }
+    } catch (_) {}
     return defaultTributes;
   }
 
-  function saveTributes(entries) {
+  function saveLocalTributes(entries) {
     try {
       localStorage.setItem(TRIBUTES_STORAGE_KEY, JSON.stringify(entries));
-    } catch (_) {
-      // Ignorar errores de almacenamiento
+    } catch (_) {}
+  }
+
+  function renderCandleCount() {
+    if (candleCountEl) candleCountEl.textContent = String(candleCount);
+    if (candleWordEl) {
+      candleWordEl.textContent = candleCount === 1 ? 'luz encendida' : 'luces encendidas';
     }
+  }
+
+  function setStatusMessage(text, type = '') {
+    if (!tributeStatusEl) return;
+    tributeStatusEl.textContent = text;
+    tributeStatusEl.className = 'form-status' + (type ? ` is-${type}` : '');
   }
 
   function renderTributes(entries) {
@@ -186,8 +177,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const sub = document.createElement('span');
       sub.className = 'tribute-entry-sub';
       sub.textContent = entry.relation
-        ? `${entry.relation} · ${entry.date}`
-        : entry.date;
+        ? `${entry.relation}${entry.date ? ` · ${entry.date}` : ''}`
+        : entry.date || '';
 
       meta.appendChild(author);
       meta.appendChild(sub);
@@ -197,11 +188,100 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  let tributes = loadTributes();
-  renderTributes(tributes);
+  async function postToApi(payload) {
+    const response = await fetch(TRIBUTES_API_URL, {
+      method: 'POST',
+      headers: {
+        // text/plain evita el preflight CORS OPTIONS que Google Apps Script no responde
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  async function initSharedData() {
+    if (!isRemoteConfigured()) {
+      candleCount = loadLocalCandles();
+      tributes = loadLocalTributes();
+      renderCandleCount();
+      renderTributes(tributes);
+      return;
+    }
+
+    if (tributeList) {
+      tributeList.innerHTML = '<p class="tribute-loading">Cargando recuerdos compartidos...</p>';
+    }
+
+    try {
+      const response = await fetch(TRIBUTES_API_URL, { method: 'GET' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+
+      if (data && data.ok) {
+        if (typeof data.candles === 'number' && data.candles >= 1) {
+          candleCount = data.candles;
+        }
+        if (Array.isArray(data.tributes) && data.tributes.length > 0) {
+          tributes = data.tributes;
+        }
+      }
+    } catch (_) {
+      // Si hay fallo de red temporal, mostramos respaldo local
+      candleCount = loadLocalCandles();
+      tributes = loadLocalTributes();
+    }
+
+    renderCandleCount();
+    renderTributes(tributes);
+  }
+
+  initSharedData();
+
+  if (lightCandleBtn) {
+    lightCandleBtn.addEventListener('click', async () => {
+      const originalText = lightCandleBtn.textContent;
+      lightCandleBtn.disabled = true;
+
+      if (candleFlame) {
+        candleFlame.classList.remove('pulse');
+        void candleFlame.offsetWidth;
+        candleFlame.classList.add('pulse');
+      }
+
+      if (isRemoteConfigured()) {
+        lightCandleBtn.textContent = 'Encendiendo...';
+        try {
+          const data = await postToApi({ action: 'candle' });
+          if (data && data.ok && typeof data.candles === 'number') {
+            candleCount = data.candles;
+          } else {
+            candleCount += 1;
+          }
+        } catch (_) {
+          candleCount += 1;
+        }
+      } else {
+        candleCount += 1;
+        saveLocalCandles(candleCount);
+      }
+
+      renderCandleCount();
+      lightCandleBtn.textContent = 'Luz encendida ✦';
+
+      setTimeout(() => {
+        lightCandleBtn.textContent = originalText;
+        lightCandleBtn.disabled = false;
+      }, 1600);
+    });
+  }
 
   if (tributeForm) {
-    tributeForm.addEventListener('submit', (event) => {
+    tributeForm.addEventListener('submit', async (event) => {
       event.preventDefault();
 
       const authorInput = document.getElementById('authorName');
@@ -214,16 +294,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (!author || !message) return;
 
-      const today = new Date().toLocaleDateString('es-VE', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric'
-      });
+      if (isRemoteConfigured()) {
+        const originalBtnText = tributeSubmitBtn ? tributeSubmitBtn.textContent : '';
+        if (tributeSubmitBtn) {
+          tributeSubmitBtn.disabled = true;
+          tributeSubmitBtn.textContent = 'Publicando...';
+        }
+        setStatusMessage('Guardando tu dedicatoria...', '');
 
-      tributes = [{ author, relation, message, date: today }, ...tributes];
-      saveTributes(tributes);
-      renderTributes(tributes);
-      tributeForm.reset();
+        try {
+          const data = await postToApi({
+            action: 'tribute',
+            author,
+            relation,
+            message
+          });
+
+          if (data && data.ok) {
+            if (Array.isArray(data.tributes) && data.tributes.length > 0) {
+              tributes = data.tributes;
+            } else if (data.tribute) {
+              tributes = [data.tribute, ...tributes];
+            }
+            renderTributes(tributes);
+            tributeForm.reset();
+            setStatusMessage('¡Gracias! Tu recuerdo ya está publicado para todos los visitantes.', 'success');
+          } else {
+            throw new Error((data && data.error) || 'No se pudo guardar el recuerdo.');
+          }
+        } catch (_) {
+          setStatusMessage('No se pudo conectar en este momento. Intenta de nuevo en unos segundos.', 'error');
+        } finally {
+          if (tributeSubmitBtn) {
+            tributeSubmitBtn.disabled = false;
+            tributeSubmitBtn.textContent = originalBtnText;
+          }
+        }
+      } else {
+        const today = new Date().toLocaleDateString('es-VE', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric'
+        });
+        tributes = [{ author, relation, message, date: today }, ...tributes];
+        saveLocalTributes(tributes);
+        renderTributes(tributes);
+        tributeForm.reset();
+        setStatusMessage('Recuerdo guardado localmente (falta configurar la URL de Google Sheets para hacerlo público).', 'success');
+      }
     });
   }
 
